@@ -1,0 +1,56 @@
+# idmesh authority (Go) configuration
+#
+# Flat keys, read by idmesh.LoadConfig. Environment variables override them:
+#   IDMESH_NODE_ID, IDMESH_NODE_NAME, IDMESH_LISTEN, IDMESH_WS_LISTEN,
+#   IDMESH_ADVERTISE_URL, IDMESH_DATA_DIR, IDMESH_DB_PATH, IDMESH_KEY_PATH,
+#   IDMESH_ADMIN_TOKEN, IDMESH_TLS_CERT, IDMESH_TLS_KEY,
+#   IDMESH_SYNC_INTERVAL_SECONDS, IDMESH_DEMO
+#
+# Run: idmeshd --config config/example.toml
+
+node_id = "idm:s1.corp"
+node_name = "Sales identity authority"
+
+listen = "127.0.0.1:8080"
+ws_listen = "127.0.0.1:8081"
+sync_interval_seconds = 0
+advertise_url = ""
+
+data_dir = "./data"
+# db_path = "./data/idmesh.db"
+# key_path = "./data/node.key"
+
+# Prefer IDMESH_ADMIN_TOKEN over writing a credential here.
+admin_token = "change-me"
+
+tls_cert = ""
+tls_key = ""
+
+session_ttl_seconds = 43200
+access_token_ttl_seconds = 600
+refresh_token_ttl_seconds = 2592000
+code_ttl_seconds = 60
+auth_request_ttl_seconds = 600
+magic_link_ttl_seconds = 600
+second_factor = "totp"
+login_rate_limit = 10
+magic_rate_limit = 5
+
+notifiers = "console"
+
+smtp_host = ""
+smtp_port = 587
+smtp_from = "identity@corp.local"
+smtp_username = ""
+smtp_password = ""
+smtp_starttls = false
+smtp_ssl = false
+
+webhook_url = ""
+
+sms_endpoint = ""
+sms_from = "idmesh"
+sms_api_key = ""
+
+auth_plugin_url = ""
+auth_plugin_secret = ""
