@@ -64,5 +64,25 @@ func VerifyPassword(password, encodedHash string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
+// GeneratePassword creates a URL-safe 18-character temporary password.
+func GeneratePassword() (string, error) {
+	buf := make([]byte, 18)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// GeneratePasswordHash generates a temporary password and returns both the
+// plaintext (shown once) and its Argon2id hash.
+func GeneratePasswordHash() (string, string, error) {
+	password, err := GeneratePassword()
+	if err != nil {
+		return "", "", err
+	}
+	hash, err := HashPassword(password)
+	return password, hash, err
+}
+
 // ErrInvalidPassword is returned on a password mismatch.
 var ErrInvalidPassword = errors.New("idmesh: invalid credentials")

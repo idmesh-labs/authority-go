@@ -333,6 +333,87 @@ func (svc *Service) ProjectAdminUser(user User) map[string]any {
 	return out
 }
 
+// SetUserPassword sets an explicit password for a user, revoking outstanding
+// resets and refresh tokens.
+func (svc *Service) SetUserPassword(userID, password string) error {
+	if len(password) < 8 {
+		return errors.New("idmesh: password must be at least 8 characters")
+	}
+	user, err := svc.Store.FindUserByID(userID)
+	if err != nil {
+		return err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	if err := svc.Store.SetPasswordHash(user.ID, hash); err != nil {
+		return err
+	}
+	return svc.Store.RevokePasswordResets(user.ID)
+}
+
+// GenerateUserPassword creates a strong temporary password, stores its hash
+// and returns the plaintext once.
+func (svc *Service) GenerateUserPassword(userID string) (string, error) {
+	user, err := svc.Store.FindUserByID(userID)
+	if err != nil {
+		return "", err
+	}
+	password, hash, err := GeneratePasswordHash()
+	if err != nil {
+		return "", err
+	}
+	if err := svc.Store.SetPasswordHash(user.ID, hash); err != nil {
+		return "", err
+	}
+	return password, svc.Store.RevokePasswordResets(user.ID)
+}
+
+// SendPasswordReset issues a one-time reset link through the configured
+// notifier. Returns false when the user has no email address.
+func (svc *Service) SendPasswordReset(userID string) (bool, error) {
+	user, err := svc.Store.FindUserByID(userID)
+	if err != nil {
+		return false, err
+	}
+	if user.Email == "" {
+		return false, nil
+	}
+	token, err := RandomToken()
+	if err != nil {
+		return false, err
+	}
+	if err := svc.Store.CreatePasswordReset(HashToken(token), user.ID, time.Now().Unix()+900); err != nil {
+		return false, err
+	}
+	link := fmt.Sprintf("%s/oauth/password-reset?token=%s", svc.BaseURL(), url.QueryEscape(token))
+	svc.Notify(Message{
+		Channel: "email", To: user.Email, Subject: "Reset your idmesh password",
+		Body: "Open this link to set a new password (valid for 15 minutes): " + link,
+	})
+	return true, nil
+}
+
+// ConsumePasswordReset consumes a reset token and sets the new password.
+func (svc *Service) ConsumePasswordReset(token, password string) error {
+	if len(password) < 8 {
+		return errors.New("idmesh: password must be at least 8 characters")
+	}
+	userID, err := svc.Store.TakePasswordReset(HashToken(token))
+	if err != nil {
+		return err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	if err := svc.Store.SetPasswordHash(userID, hash); err != nil {
+		return err
+	}
+	return svc.Store.RevokePasswordResets(userID)
+}
+
 // BaseURL is the outside URL of this node.
 func (svc *Service) BaseURL() string {
 	if svc.Config.AdvertiseURL != "" {

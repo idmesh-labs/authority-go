@@ -111,6 +111,29 @@ func (s *Store) ListPeers() ([]Peer, error) {
 	return out, rows.Err()
 }
 
+// FindPeer returns one peer by node id.
+func (s *Store) FindPeer(nodeID string) (Peer, error) {
+	p, err := scanPeer(s.db.QueryRow(`SELECT node_id, url, trust, sync_mode, push_transport, status, last_seen
+		FROM peers WHERE node_id = ? LIMIT 1;`, nodeID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Peer{}, ErrNotFound
+	}
+	return p, err
+}
+
+// UpdatePeer updates the mutable fields of an existing peer.
+func (s *Store) UpdatePeer(p Peer) (Peer, error) {
+	res, err := s.db.Exec(`UPDATE peers SET url = ?, trust = ?, sync_mode = ?, push_transport = ?, status = ? WHERE node_id = ?;`,
+		p.URL, p.Trust, p.SyncMode, p.PushTransport, p.Status, p.NodeID)
+	if err != nil {
+		return Peer{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Peer{}, ErrNotFound
+	}
+	return s.FindPeer(p.NodeID)
+}
+
 // RemovePeer deletes a peer and revokes its tokens.
 func (s *Store) RemovePeer(nodeID string) error {
 	if _, err := s.db.Exec("DELETE FROM peers WHERE node_id = ?;", nodeID); err != nil {

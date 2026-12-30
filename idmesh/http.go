@@ -45,13 +45,25 @@ func (app *App) Handler() http.Handler {
 	mux.HandleFunc("POST /oauth/token", app.token)
 	mux.HandleFunc("GET /userinfo", app.userinfo)
 	mux.HandleFunc("POST /oauth/revoke", app.revoke)
+	mux.HandleFunc("GET /oauth/password-reset", app.passwordResetForm)
+	mux.HandleFunc("POST /oauth/password-reset", app.passwordResetSubmit)
 
 	mux.HandleFunc("GET /admin/v1/users", app.adminListUsers)
 	mux.HandleFunc("POST /admin/v1/users", app.adminCreateUser)
+	mux.HandleFunc("GET /admin/v1/users/{uid}", app.adminGetUser)
+	mux.HandleFunc("PATCH /admin/v1/users/{uid}", app.adminUpdateUser)
+	mux.HandleFunc("DELETE /admin/v1/users/{uid}", app.adminDeleteUser)
+	mux.HandleFunc("POST /admin/v1/users/{uid}/password", app.adminUserPassword)
 	mux.HandleFunc("GET /admin/v1/clients", app.adminListClients)
 	mux.HandleFunc("POST /admin/v1/clients", app.adminCreateClient)
+	mux.HandleFunc("GET /admin/v1/clients/{client_id}", app.adminGetClient)
+	mux.HandleFunc("PATCH /admin/v1/clients/{client_id}", app.adminUpdateClient)
+	mux.HandleFunc("DELETE /admin/v1/clients/{client_id}", app.adminDeleteClient)
 	mux.HandleFunc("GET /admin/v1/peers", app.adminListPeers)
 	mux.HandleFunc("POST /admin/v1/peers", app.adminAddPeer)
+	mux.HandleFunc("GET /admin/v1/peers/{node_id}", app.adminGetPeer)
+	mux.HandleFunc("PATCH /admin/v1/peers/{node_id}", app.adminUpdatePeer)
+	mux.HandleFunc("DELETE /admin/v1/peers/{node_id}", app.adminDeletePeer)
 	mux.HandleFunc("POST /admin/v1/peers/{node_id}/token", app.adminPeerToken)
 	mux.HandleFunc("POST /admin/v1/peers/{node_id}/outbound-token", app.adminPeerOutboundToken)
 	mux.HandleFunc("POST /admin/v1/users/{uid}/mfa", app.adminEnrollMFA)
@@ -119,6 +131,17 @@ type createUserInput struct {
 	Password    string `json:"password"`
 }
 
+type updateUserInput struct {
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Status      string `json:"status"`
+}
+
+type passwordInput struct {
+	Mode     string `json:"mode"`
+	Password string `json:"password"`
+}
+
 type clientResponse struct {
 	ClientID     string   `json:"client_id"`
 	Name         string   `json:"name"`
@@ -136,6 +159,13 @@ type createClientInput struct {
 	RequireMFA   bool     `json:"require_mfa"`
 }
 
+type updateClientInput struct {
+	Name         string   `json:"name"`
+	RedirectURIs []string `json:"redirect_uris"`
+	Scopes       []string `json:"scopes"`
+	RequireMFA   bool     `json:"require_mfa"`
+}
+
 type peerInput struct {
 	NodeID        string `json:"node_id"`
 	URL           string `json:"url"`
@@ -143,6 +173,19 @@ type peerInput struct {
 	SyncMode      string `json:"sync_mode"`
 	PushTransport string `json:"push_transport"`
 	OutboundToken string `json:"outbound_token"`
+}
+
+type updatePeerInput struct {
+	URL           string `json:"url"`
+	Trust         string `json:"trust"`
+	SyncMode      string `json:"sync_mode"`
+	PushTransport string `json:"push_transport"`
+	Status        string `json:"status"`
+}
+
+type peerDetailResponse struct {
+	Peer
+	HasToken bool `json:"has_token"`
 }
 
 type peerTokenResponse struct {
@@ -622,6 +665,139 @@ func (app *App) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, app.Svc.ProjectAdminUser(u))
 }
 
+func (app *App) adminGetUser(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	u, err := app.Svc.Store.FindUserByID(r.PathValue("uid"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, app.Svc.ProjectAdminUser(u))
+}
+
+func (app *App) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	u, err := app.Svc.Store.FindUserByID(r.PathValue("uid"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	var input updateUserInput
+	if err := decodeJSONBody(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	u.DisplayName = input.DisplayName
+	u.Email = input.Email
+	if input.Status == "active" || input.Status == "disabled" {
+		u.Status = input.Status
+	}
+	updated, err := app.Svc.Store.UpdateUser(u)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+	_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "user.update", Target: updated.FQID, Outcome: "success"})
+	writeJSON(w, http.StatusOK, app.Svc.ProjectAdminUser(updated))
+}
+
+func (app *App) adminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	u, err := app.Svc.Store.FindUserByID(r.PathValue("uid"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	if err := app.Svc.Store.DeleteUser(u.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+	payload, _ := json.Marshal(map[string]string{"fqid": u.FQID})
+	_, _ = AppendEvent(app.Svc.Store, app.Svc.Key, app.Svc.Config.NodeID, "user.delete", string(payload))
+	_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "user.delete", Target: u.FQID, Outcome: "success"})
+	writeJSON(w, http.StatusOK, statusResponse{Status: "ok", Storage: "sqlite"})
+}
+
+func (app *App) adminUserPassword(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	var input passwordInput
+	if err := decodeJSONBody(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	uid := r.PathValue("uid")
+	switch input.Mode {
+	case "generate":
+		password, err := app.Svc.GenerateUserPassword(uid)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "user.password.generate", Target: uid, Outcome: "success"})
+		writeJSON(w, http.StatusOK, map[string]string{"password": password})
+	case "reset_link":
+		sent, err := app.Svc.SendPasswordReset(uid)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"sent": sent})
+	case "", "set":
+		if err := app.Svc.SetUserPassword(uid, input.Password); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "user.password.set", Target: uid, Outcome: "success"})
+		writeJSON(w, http.StatusOK, statusResponse{Status: "ok", Storage: "sqlite"})
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "unknown password mode")
+	}
+}
+
+func passwordResetPage(token, errorText string) string {
+	errorHTML := ""
+	if errorText != "" {
+		errorHTML = `<p class="error">` + HTMLEscapeText(errorText) + `</p>`
+	}
+	return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Set a new password</title>
+<style>body{font-family:system-ui,sans-serif;max-width:360px;margin:10vh auto;padding:0 1rem}
+input,button{width:100%;padding:.6rem;margin:.3rem 0;box-sizing:border-box}.error{color:#b00020}</style></head><body>
+<h1>Set a new password</h1>` + errorHTML + `
+<form method="post" action="/oauth/password-reset">
+<input type="hidden" name="token" value="` + HTMLEscapeText(token) + `">
+<input name="password" type="password" placeholder="New password (min 8 characters)" required>
+<button type="submit">Update password</button>
+</form></body></html>`
+}
+
+func (app *App) passwordResetForm(w http.ResponseWriter, r *http.Request) {
+	writeHTML(w, http.StatusOK, passwordResetPage(r.URL.Query().Get("token"), ""))
+}
+
+func (app *App) passwordResetSubmit(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	token := r.PostFormValue("token")
+	password := r.PostFormValue("password")
+	if err := app.Svc.ConsumePasswordReset(token, password); err != nil {
+		writeHTML(w, http.StatusOK, passwordResetPage(token, err.Error()))
+		return
+	}
+	writeHTML(w, http.StatusOK, `<p>Password updated. <a href="/oauth/authorize">Sign in</a></p>`)
+}
+
 func (app *App) adminListClients(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(app, r) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
@@ -675,6 +851,65 @@ func (app *App) adminCreateClient(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (app *App) adminGetClient(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	c, err := app.Svc.Store.FindClient(r.PathValue("client_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, clientResponse{
+		ClientID: c.ClientID, Name: c.Name, RedirectURIs: c.RedirectURIs,
+		Scopes: c.Scopes, RequireMFA: c.RequireMFA,
+	})
+}
+
+func (app *App) adminUpdateClient(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	c, err := app.Svc.Store.FindClient(r.PathValue("client_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	var input updateClientInput
+	if err := decodeJSONBody(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	c.Name = input.Name
+	c.RedirectURIs = input.RedirectURIs
+	c.Scopes = input.Scopes
+	c.RequireMFA = input.RequireMFA
+	updated, err := app.Svc.Store.UpdateClient(c)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, clientResponse{
+		ClientID: updated.ClientID, Name: updated.Name, RedirectURIs: updated.RedirectURIs,
+		Scopes: updated.Scopes, RequireMFA: updated.RequireMFA,
+	})
+}
+
+func (app *App) adminDeleteClient(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	if err := app.Svc.Store.DeleteClient(r.PathValue("client_id")); err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "client.delete", Target: r.PathValue("client_id"), Outcome: "success"})
+	writeJSON(w, http.StatusOK, statusResponse{Status: "ok", Storage: "sqlite"})
+}
+
 func (app *App) adminListPeers(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(app, r) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
@@ -726,6 +961,72 @@ func (app *App) adminAddPeer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	writeJSON(w, http.StatusOK, statusResponse{Status: "ok", Storage: "sqlite"})
+}
+
+func peerDetail(store *Store, p Peer) peerDetailResponse {
+	_, err := store.PeerOutboundToken(p.NodeID)
+	return peerDetailResponse{Peer: p, HasToken: err == nil}
+}
+
+func (app *App) adminGetPeer(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	p, err := app.Svc.Store.FindPeer(r.PathValue("node_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, peerDetail(app.Svc.Store, p))
+}
+
+func (app *App) adminUpdatePeer(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	cur, err := app.Svc.Store.FindPeer(r.PathValue("node_id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not_found", err.Error())
+		return
+	}
+	var input updatePeerInput
+	if err := decodeJSONBody(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	p := Peer{
+		NodeID:        cur.NodeID,
+		URL:           defaultString(input.URL, cur.URL),
+		Trust:         defaultString(input.Trust, cur.Trust),
+		SyncMode:      defaultString(input.SyncMode, cur.SyncMode),
+		PushTransport: defaultString(input.PushTransport, cur.PushTransport),
+		Status:        cur.Status,
+	}
+	if input.Status == "pending" || input.Status == "active" || input.Status == "disabled" {
+		p.Status = input.Status
+	}
+	updated, err := app.Svc.Store.UpdatePeer(p)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, peerDetail(app.Svc.Store, updated))
+}
+
+func (app *App) adminDeletePeer(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(app, r) {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
+		return
+	}
+	nodeID := r.PathValue("node_id")
+	if err := app.Svc.Store.RemovePeer(nodeID); err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
+		return
+	}
+	_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "peer.delete", Target: nodeID, Outcome: "success"})
 	writeJSON(w, http.StatusOK, statusResponse{Status: "ok", Storage: "sqlite"})
 }
 

@@ -87,6 +87,9 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS magic_links (
 			token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, auth_request_id TEXT NOT NULL,
 			expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE IF NOT EXISTS password_resets (
+			token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+			expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS events (
 			seq INTEGER PRIMARY KEY AUTOINCREMENT, issuer TEXT NOT NULL, type TEXT NOT NULL,
 			iat TEXT NOT NULL, payload TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL,
@@ -263,6 +266,40 @@ func (s *Store) DisableUser(userID string) error {
 	return err
 }
 
+// UpdateUser updates the mutable profile fields and status of a user.
+func (s *Store) UpdateUser(u User) (User, error) {
+	res, err := s.db.Exec(`UPDATE users SET display_name = ?, email = ?, status = ? WHERE id = ?;`,
+		u.DisplayName, u.Email, u.Status, u.ID)
+	if err != nil {
+		return User{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return User{}, ErrNotFound
+	}
+	return s.FindUserByID(u.ID)
+}
+
+// DeleteUser removes a user and revokes their sessions and tokens.
+func (s *Store) DeleteUser(userID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		"DELETE FROM sessions WHERE user_id = ?;",
+		"DELETE FROM refresh_tokens WHERE user_id = ?;",
+		"DELETE FROM magic_links WHERE user_id = ?;",
+		"DELETE FROM password_resets WHERE user_id = ?;",
+		"DELETE FROM users WHERE id = ?;",
+	} {
+		if _, err := tx.Exec(stmt, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // --- clients ---
 
 func scanClient(scanner interface{ Scan(...any) error }) (Client, error) {
@@ -299,6 +336,38 @@ func (s *Store) FindClient(clientID string) (Client, error) {
 		return Client{}, ErrNotFound
 	}
 	return c, err
+}
+
+// UpdateClient updates the mutable fields of a client. The secret is unchanged.
+func (s *Store) UpdateClient(c Client) (Client, error) {
+	res, err := s.db.Exec(`UPDATE clients SET name = ?, redirect_uris = ?, scopes = ?, require_mfa = ? WHERE client_id = ?;`,
+		c.Name, strings.Join(c.RedirectURIs, " "), strings.Join(c.Scopes, " "), boolInt(c.RequireMFA), c.ClientID)
+	if err != nil {
+		return Client{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Client{}, ErrNotFound
+	}
+	return s.FindClient(c.ClientID)
+}
+
+// DeleteClient removes a client and its pending authorization codes.
+func (s *Store) DeleteClient(clientID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range []string{
+		"DELETE FROM auth_requests WHERE client_id = ?;",
+		"DELETE FROM auth_codes WHERE client_id = ?;",
+		"DELETE FROM clients WHERE client_id = ?;",
+	} {
+		if _, err := tx.Exec(stmt, clientID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ListClients returns all clients.

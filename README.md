@@ -19,8 +19,9 @@ v1 core implemented and tested:
 - Consent page before a code is issued, bound to the browser session
 - Browser sessions with `HttpOnly` cookies
 - Layered rate limiting on login and magic-link endpoints
-- Admin API: users (including TOTP enrollment), clients (secret returned
-  once), peers, peer tokens
+- Admin API: full CRUD for users, clients and peers; TOTP enrollment; password
+  generation and one-time emailed reset links; peer tokens (client secret and
+  generated passwords returned once)
 - Federation: signed hash-chained event log, peer-token-authenticated pull,
   key publication, account links
 - Outbound pull worker (`sync_interval_seconds`) with peer tokens sealed at
