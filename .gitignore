@@ -1,8 +1,8 @@
 data/
-idmeshd
-idmeshd.exe
-idmeshctl
-idmeshctl.exe
+/idmeshd
+/idmeshd.exe
+/idmeshctl
+/idmeshctl.exe
 *.db
 *.db-shm
 *.db-wal
