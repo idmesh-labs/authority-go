@@ -47,15 +47,66 @@ func TestAdminCRUDAndPasswordReset(t *testing.T) {
 		t.Fatalf("get user: %d", resp.StatusCode)
 	}
 	resp.Body.Close()
-	resp = req("PATCH", "/admin/v1/users/"+uid, `{"display_name":"Alice B","email":"b@example.test","status":"active"}`)
+	resp = req("PATCH", "/admin/v1/users/"+uid, `{"additional":{"name":"Alice B","avatar":"https://img.local/a.png","department":"sales"},"email":"b@example.test","status":"active"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("patch user: %d", resp.StatusCode)
 	}
 	var updated map[string]any
 	json.NewDecoder(resp.Body).Decode(&updated)
 	resp.Body.Close()
-	if updated["display_name"] != "Alice B" {
-		t.Fatalf("patch did not update: %+v", updated)
+	add := updated["additional"].(map[string]any)
+	if add["name"] != "Alice B" || add["avatar"] != "https://img.local/a.png" || add["department"] != "sales" {
+		t.Fatalf("patch did not update additional: %+v", updated)
+	}
+	if _, exists := updated["display_name"]; exists {
+		t.Fatalf("display_name should not be top-level: %+v", updated)
+	}
+	// Verify /userinfo and token claims carry the additional object.
+	resp = req("POST", "/admin/v1/clients", `{"client_id":"shop","name":"Shop","redirect_uris":["http://shop.local/cb"]}`)
+	if resp.StatusCode != 200 {
+		t.Fatalf("create client: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	verifier := "additional-verifier-1234567890"
+	reqAuth, err := svc.CreateAuthRequest("shop", "http://shop.local/cb", "", "", PKCEChallenge(verifier), "openid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedUser, err := svc.Store.FindUserByID(uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := svc.CreateSession(storedUser, []string{"pwd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := svc.IssueCode(reqAuth, storedUser, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := svc.ExchangeCode(code, verifier, "shop", "http://shop.local/cb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := svc.UserInfo(tr.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if add, ok := info["additional"].(map[string]any); !ok || add["name"] != "Alice B" || add["avatar"] != "https://img.local/a.png" {
+		t.Fatalf("userinfo additional mismatch: %+v", info)
+	}
+	if info["avatar"] != "https://img.local/a.png" {
+		t.Fatalf("userinfo avatar mismatch: %+v", info)
+	}
+	if _, exists := info["name"]; exists {
+		t.Fatalf("userinfo should not have top-level name: %+v", info)
+	}
+	claims, err := VerifyAccessToken(svc.Key, tr.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if add, ok := claims.Extra["additional"].(map[string]any); !ok || add["department"] != "sales" {
+		t.Fatalf("token additional mismatch: %+v", claims.Extra)
 	}
 
 	// Generate a temporary password and authenticate with it.
@@ -114,8 +165,6 @@ func TestAdminCRUDAndPasswordReset(t *testing.T) {
 	}
 
 	// Clients CRUD
-	resp = req("POST", "/admin/v1/clients", `{"client_id":"shop","name":"Shop","redirect_uris":["http://shop.local/cb"]}`)
-	resp.Body.Close()
 	resp = req("GET", "/admin/v1/clients/shop", "")
 	if resp.StatusCode != 200 {
 		t.Fatalf("get client: %d", resp.StatusCode)

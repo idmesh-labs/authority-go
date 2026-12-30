@@ -10,9 +10,13 @@ authority.
 
 | Surface | Applies to | Default fields |
 | --- | --- | --- |
-| `userinfo` | `GET /userinfo` | `sub`, `name`, `email`, `email_verified` |
-| `token` | extra claims in the signed access token | `sub`, `name`, `email`, `email_verified`, `preferred_username` |
-| `admin` | `GET/POST /admin/v1/users` | `uid`, `fqid`, `username`, `display_name`, `email`, `status`, `mfa_enabled` |
+| `userinfo` | `GET /userinfo` | `sub`, `email`, `email_verified`, `avatar`, `additional` |
+| `token` | extra claims in the signed access token | `sub`, `email`, `email_verified`, `preferred_username`, `avatar`, `additional` |
+| `admin` | `GET/POST/PATCH /admin/v1/users` | `uid`, `fqid`, `username`, `email`, `status`, `mfa_enabled`, `additional` |
+
+`additional` is a user-editable JSON object with predefined `name` and `avatar`
+keys; `name` moved out of the old flat `display_name` field, and `avatar`
+mirrors `additional.avatar`.
 
 A plugin receives `UserDataContext`:
 

@@ -11,6 +11,13 @@ import (
 	"testing"
 )
 
+func adminName(m map[string]any) any {
+	if add, ok := m["additional"].(map[string]any); ok {
+		return add["name"]
+	}
+	return nil
+}
+
 type testUserDataPlugin struct {
 	calls []UserDataSurface
 }
@@ -114,17 +121,17 @@ func TestHTTPUserDataPluginContractAndFallback(t *testing.T) {
 	// Failing plugin falls back to defaults and does not break login/admin.
 	tr.status = 500
 	fallback := svc.ProjectAdminUser(u)
-	if fallback["display_name"] != "Alice" || fallback["department"] != nil {
+	if adminName(fallback) != "Alice" || fallback["department"] != nil {
 		t.Fatalf("fallback failed: %+v", fallback)
 	}
 	tr.status = 200
 	tr.body = `not-json`
-	if got := svc.ProjectAdminUser(u); got["display_name"] != "Alice" {
+	if got := svc.ProjectAdminUser(u); adminName(got) != "Alice" {
 		t.Fatalf("non-object plugin body did not fall back: %+v", got)
 	}
 	// A nil map falls back to defaults.
 	tr.body = `null`
-	if got := svc.ProjectAdminUser(u); got["display_name"] != "Alice" {
+	if got := svc.ProjectAdminUser(u); adminName(got) != "Alice" {
 		t.Fatalf("null plugin body did not fall back: %+v", got)
 	}
 }
@@ -182,7 +189,7 @@ func TestFailingInProcessPluginFallsBack(t *testing.T) {
 	u, _, _ := seedUserAndClient(t, svc)
 	svc.UserDataPlugin = failingPlugin{}
 	got := svc.ProjectAdminUser(u)
-	if got["display_name"] != "Alice" {
+	if adminName(got) != "Alice" {
 		t.Fatalf("fallback failed: %+v", got)
 	}
 }

@@ -125,16 +125,18 @@ type oidcConfigurationResponse struct {
 }
 
 type createUserInput struct {
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	Email       string `json:"email"`
-	Password    string `json:"password"`
+	Username    string         `json:"username"`
+	DisplayName string         `json:"display_name"`
+	Email       string         `json:"email"`
+	Password    string         `json:"password"`
+	Additional  map[string]any `json:"additional"`
 }
 
 type updateUserInput struct {
-	DisplayName string `json:"display_name"`
-	Email       string `json:"email"`
-	Status      string `json:"status"`
+	DisplayName string         `json:"display_name"`
+	Email       string         `json:"email"`
+	Status      string         `json:"status"`
+	Additional  map[string]any `json:"additional"`
 }
 
 type passwordInput struct {
@@ -650,10 +652,15 @@ func (app *App) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
 		return
 	}
+	additional := DefaultAdditional(input.Additional)
+	if name, _ := additional["name"].(string); name == "" && input.DisplayName != "" {
+		additional["name"] = input.DisplayName
+	}
 	u, err := app.Svc.Store.CreateUser(User{
 		ID: id, FQID: input.Username + "@" + app.Svc.Config.NodeID,
 		Username: input.Username, DisplayName: input.DisplayName, Email: input.Email,
 		Status: "active", PasswordHash: hash, CreatedAt: time.Now().Unix(),
+		Additional: additional,
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, "conflict", err.Error())
@@ -693,6 +700,11 @@ func (app *App) adminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	additional := DefaultAdditional(input.Additional)
+	if name, _ := additional["name"].(string); name == "" && input.DisplayName != "" {
+		additional["name"] = input.DisplayName
+	}
+	u.Additional = additional
 	u.DisplayName = input.DisplayName
 	u.Email = input.Email
 	if input.Status == "active" || input.Status == "disabled" {

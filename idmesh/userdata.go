@@ -150,25 +150,28 @@ func logPluginError(kind string, err error) {
 }
 
 // BaseUserInfoClaims builds the default /userinfo claims for a user.
+// `name` and arbitrary attributes live inside `additional`; `avatar` is also
+// exposed flat for convenience.
 func BaseUserInfoClaims(u User) map[string]any {
 	return map[string]any{
 		"sub":            u.FQID,
-		"name":           u.DisplayName,
 		"email":          u.Email,
 		"email_verified": u.Email != "",
+		"avatar":         u.AdditionalAvatar(),
+		"additional":     UserAdditionalResponse(u),
 	}
 }
 
 // BaseAdminUserClaims builds the default admin API projection for a user.
 func BaseAdminUserClaims(u User) map[string]any {
 	return map[string]any{
-		"uid":          u.ID,
-		"fqid":         u.FQID,
-		"username":     u.Username,
-		"display_name": u.DisplayName,
-		"email":        u.Email,
-		"status":       u.Status,
-		"mfa_enabled":  u.MFAEnabled,
+		"uid":         u.ID,
+		"fqid":        u.FQID,
+		"username":    u.Username,
+		"email":       u.Email,
+		"status":      u.Status,
+		"mfa_enabled": u.MFAEnabled,
+		"additional":  UserAdditionalResponse(u),
 	}
 }
 
@@ -177,9 +180,10 @@ func BaseAdminUserClaims(u User) map[string]any {
 func BaseTokenClaims(u User) map[string]any {
 	return map[string]any{
 		"sub":                u.FQID,
-		"name":               u.DisplayName,
 		"email":              u.Email,
 		"email_verified":     u.Email != "",
 		"preferred_username": u.Username,
+		"avatar":             u.AdditionalAvatar(),
+		"additional":         UserAdditionalResponse(u),
 	}
 }

@@ -4,17 +4,52 @@ package idmesh
 import "encoding/json"
 
 // User is a local account. FQID is `username@node_id`.
+// Additional is a JSON object of user-defined attributes with the predefined
+// keys "name" and "avatar" (empty string when unset).
 type User struct {
-	ID           string `json:"-"`
-	FQID         string `json:"fqid"`
-	Username     string `json:"username"`
-	DisplayName  string `json:"display_name"`
-	Email        string `json:"email"`
-	Status       string `json:"status"`
-	PasswordHash string `json:"-"`
-	TOTPSecret   string `json:"-"`
-	MFAEnabled   bool   `json:"mfa_enabled"`
-	CreatedAt    int64  `json:"-"`
+	ID           string         `json:"-"`
+	FQID         string         `json:"fqid"`
+	Username     string         `json:"username"`
+	DisplayName  string         `json:"-"` // legacy column, kept for DB compatibility
+	Email        string         `json:"email"`
+	Status       string         `json:"status"`
+	PasswordHash string         `json:"-"`
+	TOTPSecret   string         `json:"-"`
+	MFAEnabled   bool           `json:"mfa_enabled"`
+	CreatedAt    int64          `json:"-"`
+	Additional   map[string]any `json:"additional"`
+}
+
+// AdditionalName returns the display name from Additional, falling back to
+// the legacy display_name column.
+func (u User) AdditionalName() string {
+	if s, ok := u.Additional["name"].(string); ok && s != "" {
+		return s
+	}
+	return u.DisplayName
+}
+
+// AdditionalAvatar returns the avatar URL or "" when unset.
+func (u User) AdditionalAvatar() string {
+	if s, ok := u.Additional["avatar"].(string); ok {
+		return s
+	}
+	return ""
+}
+
+// DefaultAdditional returns the additional object with predefined name and
+// avatar keys initialized, overridden by any keys in input.
+func DefaultAdditional(input map[string]any) map[string]any {
+	out := map[string]any{"name": "", "avatar": ""}
+	for k, v := range input {
+		out[k] = v
+	}
+	return out
+}
+
+// UserAdditionalResponse returns the additional object with predefined keys.
+func UserAdditionalResponse(u User) map[string]any {
+	return DefaultAdditional(u.Additional)
 }
 
 // Client is a relying system registered on this authority.

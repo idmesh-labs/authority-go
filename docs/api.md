@@ -13,5 +13,9 @@ the V authority, including:
 - `POST /admin/v1/users/{uid}/mfa`, `POST /admin/v1/users/{uid}/mfa/verify`
 - All OAuth2, discovery, userinfo, federation and WebSocket endpoints
 
+Users carry an `additional` JSON object with predefined `name` and `avatar`
+keys, editable via admin create/patch and visible in `/userinfo`, JWT claims
+and admin responses. `name` replaced the old top-level `display_name`.
+
 Read the [user-data plugin guide](user-data-plugin.md) to override the user
 details returned by `/userinfo`, admin user responses and access-token claims.

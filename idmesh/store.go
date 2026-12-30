@@ -4,6 +4,7 @@ package idmesh
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -55,7 +56,7 @@ func (s *Store) migrate() error {
 			display_name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT 'active', password_hash TEXT NOT NULL DEFAULT '',
 			totp_secret TEXT NOT NULL DEFAULT '', mfa_enabled INTEGER NOT NULL DEFAULT 0,
-			created_at INTEGER NOT NULL)`,
+			created_at INTEGER NOT NULL, additional TEXT NOT NULL DEFAULT '{}')`,
 		`CREATE TABLE IF NOT EXISTS clients (
 			client_id TEXT PRIMARY KEY, name TEXT NOT NULL, secret_hash TEXT NOT NULL DEFAULT '',
 			redirect_uris TEXT NOT NULL DEFAULT '', scopes TEXT NOT NULL DEFAULT '',
@@ -117,6 +118,30 @@ func (s *Store) migrate() error {
 		}
 	}
 	// Forward-only column migrations for databases created before the column.
+	userRows, err := s.db.Query("PRAGMA table_info(users);")
+	if err != nil {
+		return err
+	}
+	userCols := map[string]bool{}
+	for userRows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := userRows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			userRows.Close()
+			return err
+		}
+		userCols[name] = true
+	}
+	userRows.Close()
+	if !userCols["additional"] {
+		if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN additional TEXT NOT NULL DEFAULT '{}';"); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec("UPDATE users SET additional = json_object('name', display_name, 'avatar', '');"); err != nil {
+			return err
+		}
+	}
 	rows, err := s.db.Query("PRAGMA table_info(peers);")
 	if err != nil {
 		return err
@@ -170,26 +195,49 @@ func splitSpace(s string) []string {
 	return strings.Split(s, " ")
 }
 
-const userColumns = `id, fqid, username, display_name, email, status, password_hash, totp_secret, mfa_enabled, created_at`
+const userColumns = `id, fqid, username, display_name, email, status, password_hash, totp_secret, mfa_enabled, created_at, additional`
+
+func parseAdditional(raw string) map[string]any {
+	var m map[string]any
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &m)
+	}
+	return DefaultAdditional(m)
+}
 
 func scanUser(row *sql.Row) (User, error) {
 	var u User
 	var mfa int
+	var rawAdditional string
 	err := row.Scan(&u.ID, &u.FQID, &u.Username, &u.DisplayName, &u.Email,
-		&u.Status, &u.PasswordHash, &u.TOTPSecret, &mfa, &u.CreatedAt)
+		&u.Status, &u.PasswordHash, &u.TOTPSecret, &mfa, &u.CreatedAt, &rawAdditional)
 	u.MFAEnabled = intBool(mfa)
+	u.Additional = parseAdditional(rawAdditional)
+	if u.AdditionalName() != u.DisplayName {
+		u.DisplayName = u.AdditionalName()
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
 	return u, err
 }
 
-// CreateUser inserts a user.
+// CreateUser inserts a user, storing the additional attributes JSON object.
 func (s *Store) CreateUser(u User) (User, error) {
-	_, err := s.db.Exec(`INSERT INTO users (id, fqid, username, display_name, email, status, password_hash, totp_secret, mfa_enabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+	additional := DefaultAdditional(u.Additional)
+	if name, _ := additional["name"].(string); name == "" && u.DisplayName != "" {
+		additional["name"] = u.DisplayName
+	}
+	raw, err := json.Marshal(additional)
+	if err != nil {
+		return User{}, err
+	}
+	u.Additional = additional
+	u.DisplayName = u.AdditionalName()
+	_, err = s.db.Exec(`INSERT INTO users (id, fqid, username, display_name, email, status, password_hash, totp_secret, mfa_enabled, created_at, additional)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
 		u.ID, u.FQID, u.Username, u.DisplayName, u.Email, u.Status,
-		u.PasswordHash, u.TOTPSecret, boolInt(u.MFAEnabled), u.CreatedAt)
+		u.PasswordHash, u.TOTPSecret, boolInt(u.MFAEnabled), u.CreatedAt, string(raw))
 	if err != nil {
 		if isUniqueErr(err) {
 			return User{}, ErrConflict
@@ -238,11 +286,14 @@ func (s *Store) ListUsers(limit int) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var mfa int
+		var rawAdditional string
 		if err := rows.Scan(&u.ID, &u.FQID, &u.Username, &u.DisplayName, &u.Email,
-			&u.Status, &u.PasswordHash, &u.TOTPSecret, &mfa, &u.CreatedAt); err != nil {
+			&u.Status, &u.PasswordHash, &u.TOTPSecret, &mfa, &u.CreatedAt, &rawAdditional); err != nil {
 			return nil, err
 		}
 		u.MFAEnabled = intBool(mfa)
+		u.Additional = parseAdditional(rawAdditional)
+		u.DisplayName = u.AdditionalName()
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -266,10 +317,21 @@ func (s *Store) DisableUser(userID string) error {
 	return err
 }
 
-// UpdateUser updates the mutable profile fields and status of a user.
+// UpdateUser updates the mutable profile fields, additional JSON object and
+// status of a user.
 func (s *Store) UpdateUser(u User) (User, error) {
-	res, err := s.db.Exec(`UPDATE users SET display_name = ?, email = ?, status = ? WHERE id = ?;`,
-		u.DisplayName, u.Email, u.Status, u.ID)
+	additional := DefaultAdditional(u.Additional)
+	if name, _ := additional["name"].(string); name == "" && u.DisplayName != "" {
+		additional["name"] = u.DisplayName
+	}
+	raw, err := json.Marshal(additional)
+	if err != nil {
+		return User{}, err
+	}
+	u.Additional = additional
+	u.DisplayName = u.AdditionalName()
+	res, err := s.db.Exec(`UPDATE users SET display_name = ?, email = ?, status = ?, additional = ? WHERE id = ?;`,
+		u.DisplayName, u.Email, u.Status, string(raw), u.ID)
 	if err != nil {
 		return User{}, err
 	}
