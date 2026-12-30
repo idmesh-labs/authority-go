@@ -12,12 +12,13 @@ import (
 
 // Service bundles the store, the node key and the configuration.
 type Service struct {
-	Store         *Store
-	Key           KeyPair
-	Config        Config
-	Notifiers     []Notifier
-	Plugins       *PluginHost
-	EncryptionKey EncryptionKeyPair
+	Store          *Store
+	Key            KeyPair
+	Config         Config
+	Notifiers      []Notifier
+	Plugins        *PluginHost
+	UserDataPlugin UserDataPlugin
+	EncryptionKey  EncryptionKeyPair
 }
 
 // NewService builds a service with the console notifier and built-in auth methods.
@@ -219,8 +220,12 @@ func (svc *Service) ExchangeCode(code, verifier, clientID, redirectURI string) (
 }
 
 func (svc *Service) tokenResponse(user User, client Client, acr string, amr []string, nonce, scope, familyID string) (TokenResponse, error) {
+	base := BaseTokenClaims(user)
+	extra := svc.projectUserData(UserDataContext{
+		Surface: SurfaceToken, User: user, Base: base, ClientID: client.ClientID,
+	})
 	accessToken, err := IssueAccessToken(svc.Key, svc.Config.NodeID, user.FQID, client.ClientID,
-		nonce, acr, amr, svc.Config.AccessTokenTTLSeconds)
+		nonce, acr, amr, svc.Config.AccessTokenTTLSeconds, extra)
 	if err != nil {
 		return TokenResponse{}, err
 	}
@@ -295,19 +300,37 @@ func (svc *Service) Revoke(token string) error {
 	return svc.Store.RevokeRefreshToken(hash)
 }
 
-// UserInfo verifies an access token and returns the user's claims.
-func (svc *Service) UserInfo(accessToken string) (UserInfo, error) {
+// UserInfo verifies an access token and returns the user's projected claims.
+// The returned map always includes the signed token's sub, with all other
+// fields coming from the user-data plugin (or the defaults).
+func (svc *Service) UserInfo(accessToken string) (map[string]any, error) {
 	claims, err := VerifyAccessToken(svc.Key, accessToken)
 	if err != nil {
-		return UserInfo{}, err
+		return nil, err
 	}
 	user, err := svc.Store.FindUserByFQID(claims.Sub)
 	if err != nil {
-		return UserInfo{}, err
+		return nil, err
 	}
-	return UserInfo{
-		Sub: user.FQID, Name: user.DisplayName, Email: user.Email, EmailVerified: user.Email != "",
-	}, nil
+	base := BaseUserInfoClaims(user)
+	out := svc.projectUserData(UserDataContext{
+		Surface: SurfaceUserInfo, User: user, Base: base, ClientID: claims.Aud,
+	})
+	// Protocol invariant: sub comes from the verified token, never from a plugin.
+	out["sub"] = claims.Sub
+	return out, nil
+}
+
+// ProjectAdminUser returns the projected claims for the admin users API.
+func (svc *Service) ProjectAdminUser(user User) map[string]any {
+	base := BaseAdminUserClaims(user)
+	out := svc.projectUserData(UserDataContext{
+		Surface: SurfaceAdmin, User: user, Base: base,
+	})
+	// Protocol invariant: uid and fqid identify the stored record.
+	out["uid"] = user.ID
+	out["fqid"] = user.FQID
+	return out
 }
 
 // BaseURL is the outside URL of this node.

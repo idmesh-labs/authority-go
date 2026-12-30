@@ -47,6 +47,8 @@ type Config struct {
 	SMSAPIKey              string `toml:"sms_api_key"`
 	AuthPluginURL          string `toml:"auth_plugin_url"`
 	AuthPluginSecret       string `toml:"auth_plugin_secret"`
+	UserDataPluginURL      string `toml:"user_data_plugin_url"`
+	UserDataPluginSecret   string `toml:"user_data_plugin_secret"`
 	SyncIntervalSeconds    int64  `toml:"sync_interval_seconds"`
 	Demo                   bool   `toml:"demo"`
 }
@@ -118,6 +120,8 @@ func LoadConfig(path string) (Config, error) {
 	setStr(&cfg.SMSAPIKey, "IDMESH_SMS_API_KEY")
 	setStr(&cfg.AuthPluginURL, "IDMESH_AUTH_PLUGIN_URL")
 	setStr(&cfg.AuthPluginSecret, "IDMESH_AUTH_PLUGIN_SECRET")
+	setStr(&cfg.UserDataPluginURL, "IDMESH_USER_DATA_PLUGIN_URL")
+	setStr(&cfg.UserDataPluginSecret, "IDMESH_USER_DATA_PLUGIN_SECRET")
 
 	if v := os.Getenv("IDMESH_SYNC_INTERVAL_SECONDS"); v != "" {
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {

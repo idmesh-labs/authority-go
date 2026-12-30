@@ -62,10 +62,10 @@ func TestHTTPServerEndToEnd(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("create user: %d %s", resp.StatusCode, b)
 	}
-	var u userPayload
+	var u map[string]any
 	json.NewDecoder(resp.Body).Decode(&u)
 	resp.Body.Close()
-	if u.FQID != "alice@idm:s1.corp" {
+	if u["fqid"] != "alice@idm:s1.corp" {
 		t.Fatalf("unexpected user %+v", u)
 	}
 	resp = do("POST", "/admin/v1/clients", `{"client_id":"shop","name":"Shop","redirect_uris":["http://shop.local/cb"]}`, admin)
@@ -146,10 +146,10 @@ func TestHTTPServerEndToEnd(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("userinfo: %d", resp.StatusCode)
 	}
-	var ui UserInfo
+	var ui map[string]any
 	json.NewDecoder(resp.Body).Decode(&ui)
 	resp.Body.Close()
-	if ui.Sub != "alice@idm:s1.corp" {
+	if ui["sub"] != "alice@idm:s1.corp" {
 		t.Fatalf("unexpected userinfo %+v", ui)
 	}
 
@@ -207,7 +207,7 @@ func TestHTTPMagicLinkAndMFA(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("create user: %d %s", resp.StatusCode, b)
 	}
-	var u userPayload
+	var u map[string]any
 	json.NewDecoder(resp.Body).Decode(&u)
 	resp.Body.Close()
 	resp = postAdmin("/admin/v1/clients", `{"client_id":"app","name":"App","redirect_uris":["http://app.local/cb"]}`)
@@ -263,14 +263,14 @@ func TestHTTPMagicLinkAndMFA(t *testing.T) {
 	resp.Body.Close()
 
 	// TOTP enrollment via admin API.
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/admin/v1/users/"+u.UID+"/mfa", nil)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/admin/v1/users/"+u["uid"].(string)+"/mfa", nil)
 	req.Header.Set("X-Admin-Token", "admin")
 	resp, _ = http.DefaultClient.Do(req)
 	var enroll totpEnrollment
 	json.NewDecoder(resp.Body).Decode(&enroll)
 	resp.Body.Close()
 	code, _ := TOTPCode(enroll.Secret, nowUnix())
-	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/admin/v1/users/"+u.UID+"/mfa/verify",
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/admin/v1/users/"+u["uid"].(string)+"/mfa/verify",
 		strings.NewReader("code="+code))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Admin-Token", "admin")

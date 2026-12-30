@@ -566,23 +566,6 @@ func (app *App) revoke(w http.ResponseWriter, r *http.Request) {
 
 // --- admin API ---
 
-type userPayload struct {
-	UID         string `json:"uid"`
-	FQID        string `json:"fqid"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	Email       string `json:"email"`
-	Status      string `json:"status"`
-	MFAEnabled  bool   `json:"mfa_enabled"`
-}
-
-func userResponse(u User) userPayload {
-	return userPayload{
-		UID: u.ID, FQID: u.FQID, Username: u.Username, DisplayName: u.DisplayName,
-		Email: u.Email, Status: u.Status, MFAEnabled: u.MFAEnabled,
-	}
-}
-
 func (app *App) adminListUsers(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(app, r) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "X-Admin-Token required")
@@ -593,9 +576,9 @@ func (app *App) adminListUsers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "server_error", err.Error())
 		return
 	}
-	out := make([]userPayload, 0, len(users))
+	out := make([]map[string]any, 0, len(users))
 	for _, u := range users {
-		out = append(out, userResponse(u))
+		out = append(out, app.Svc.ProjectAdminUser(u))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -636,7 +619,7 @@ func (app *App) adminCreateUser(w http.ResponseWriter, r *http.Request) {
 	payload, _ := json.Marshal(map[string]string{"fqid": u.FQID})
 	_, _ = AppendEvent(app.Svc.Store, app.Svc.Key, app.Svc.Config.NodeID, "user.create", string(payload))
 	_ = app.Svc.Store.Audit(AuditRecord{Actor: "admin", Action: "user.create", Target: u.FQID, Outcome: "success"})
-	writeJSON(w, http.StatusOK, userResponse(u))
+	writeJSON(w, http.StatusOK, app.Svc.ProjectAdminUser(u))
 }
 
 func (app *App) adminListClients(w http.ResponseWriter, r *http.Request) {

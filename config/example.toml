@@ -54,3 +54,9 @@ sms_api_key = ""
 
 auth_plugin_url = ""
 auth_plugin_secret = ""
+
+# Out-of-process user-data plugin: overrides /userinfo, admin user responses and
+# extra access-token claims. POST receives { surface, user, base, client_id,
+# node_id } with X-Plugin-Secret and answers with a JSON object of claims.
+user_data_plugin_url = ""
+user_data_plugin_secret = ""

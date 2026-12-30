@@ -85,7 +85,7 @@ func TestJWTSignVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := IssueAccessToken(pair, "idm:s1.corp", "alice@idm:s1.corp", "shop", "n1", "aal1", []string{"pwd"}, 600)
+	tok, err := IssueAccessToken(pair, "idm:s1.corp", "alice@idm:s1.corp", "shop", "n1", "aal1", []string{"pwd"}, 600, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestJWTSignVerify(t *testing.T) {
 	if claims.Iss != "idm:s1.corp" || claims.Sub != "alice@idm:s1.corp" || claims.Aud != "shop" || claims.Nonce != "n1" {
 		t.Fatalf("unexpected claims %+v", claims)
 	}
-	expired, _ := IssueAccessToken(pair, "idm:s1.corp", "alice@idm:s1.corp", "shop", "", "aal1", nil, -10)
+	expired, _ := IssueAccessToken(pair, "idm:s1.corp", "alice@idm:s1.corp", "shop", "", "aal1", nil, -10, nil)
 	if _, err := VerifyAccessToken(pair, expired); err == nil {
 		t.Fatal("expired token accepted")
 	}

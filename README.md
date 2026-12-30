@@ -31,6 +31,10 @@ v1 core implemented and tested:
 - HTTP event push (`POST /federation/v1/events`), peer-token authenticated,
   idempotent, sharing the same verification as the stream
 - Direct HTTPS with `tls_cert`/`tls_key`, or TLS terminated at Caddy/Nginx
+- Pluggable user-data projections: operators can override or extend user details
+  in `/userinfo`, the admin users API and access-token JWT claims, either
+  in-process (`UserDataPlugin`) or through an out-of-process HTTP plugin
+  (`user_data_plugin_url`)
 
 ## Layout
 
@@ -51,6 +55,7 @@ idmesh/              the authority package (import github.com/idmesh-labs/author
   jwe.go             X25519 + HKDF + AES-256-GCM content encryption
   notifier.go        console, SMTP, SMS, webhook notifiers
   plugins.go         auth-method plugin host, TOTP + HTTP methods
+  userdata.go        pluggable user-data projections (/userinfo, admin, token)
   sync.go            outbound pull/push and periodic worker
   ws.go              WebSocket push stream and envelope handling
   rate_limit.go      fixed-window limiter
@@ -122,6 +127,12 @@ docker run -p 8080:8080 -v idmesh-data:/data \
 - Node encryption key: `data/node.enc.key` (0600 on Unix).
 - Back up all three, with separate custody for the keys.
 - FQIDs are `username@<node_id>` in v1, e.g. `alice@idm:s1.corp`.
+
+## User-data plugin
+
+See [docs/user-data-plugin.md](docs/user-data-plugin.md) for the override
+contract: in-process `UserDataPlugin` hooks and the out-of-process HTTP plugin
+configured with `user_data_plugin_url` / `IDMESH_USER_DATA_PLUGIN_URL`.
 
 ## Compatibility
 

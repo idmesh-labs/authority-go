@@ -141,7 +141,7 @@ func TestOAuthCodeFlowAndRefresh(t *testing.T) {
 		t.Fatal("authorization code reused")
 	}
 	info, err := svc.UserInfo(resp.AccessToken)
-	if err != nil || info.Sub != u.FQID || !info.EmailVerified {
+	if err != nil || info["sub"] != u.FQID || info["email_verified"] != true {
 		t.Fatalf("userinfo: %+v %v", info, err)
 	}
 	rotated, err := svc.Refresh(resp.RefreshToken, "shop")
